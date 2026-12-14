@@ -259,14 +259,14 @@ function thumbFor(lesson){
   if (v.kind==="drive") return `https://drive.google.com/thumbnail?id=${v.id}&sz=w640`;
   return "";
 }
-let ytReady;
+let ytReady, driveKey = "";
 function loadYT(){ return ytReady ||= new Promise(res => {
   window.onYouTubeIframeAPIReady = res;
   const s=document.createElement("script"); s.src="https://www.youtube.com/iframe_api"; document.head.appendChild(s);
 }); }
 async function makePlayer(host, url, onEnded){
   const v = parseVideo(url);
-  const key = (CFG.DRIVE_API_KEY || "").trim();
+  const key = (CFG.DRIVE_API_KEY || driveKey || "").trim();
   if (v.kind === "drive" && key) {
     // Streams the Drive file straight into a normal <video>, so timestamps and jumping work.
     v.kind = "file"; v.src = `https://www.googleapis.com/drive/v3/files/${v.id}?alt=media&key=${encodeURIComponent(key)}`;
@@ -336,7 +336,8 @@ async function listPage(){
 
 // ───────── lesson page ─────────
 async function lessonPage(id){
-  const [{lessons}, fb] = await Promise.all([api("lessons"), api("notes", {lesson:id})]);
+  const [ls, fb] = await Promise.all([api("lessons"), api("notes", {lesson:id})]);
+  const lessons = ls.lessons; driveKey = ls.driveKey || "";
   const lesson = lessons.find(l => String(l.id) === id);
   if (!lesson) { app.innerHTML = `<a class="back" href="./">← All lessons</a><div class="empty"><span class="big">🔍</span>This lesson was not found.</div>`; return; }
   document.title = lesson.title + " · Review";
@@ -372,8 +373,8 @@ async function lessonPage(id){
 
         <section class="card finish" id="finish">
           <div><div class="flabel">Finished watching?</div>
-            <div class="hint" style="font-size:13px">Overall feedback opens when the video ends. Keep adding notes while you watch.</div></div>
-          <button class="btn ghost" id="finishBtn">✓ I've finished watching</button>
+            <div class="hint" style="font-size:13px" id="finishHint">Overall feedback opens when the video ends. Keep adding notes while you watch.</div></div>
+          <button class="btn" id="finishBtn">✓ Mark lesson as finished</button>
         </section>
         <section class="card overall hidden" id="overall">
           <div class="eyebrow">When you have finished watching</div>
@@ -402,9 +403,7 @@ async function lessonPage(id){
 
   // player
   // Overall feedback stays hidden until the video ends or the client says they've finished.
-  const doneKey = "lr_done_" + id;
   function unlockOverall(scroll){
-    localStorage.setItem(doneKey, "1");
     const wasHidden = $("#overall").classList.contains("hidden");
     $("#finish").classList.add("hidden"); $("#overall").classList.remove("hidden");
     if (scroll && wasHidden) { const o=$("#overall"); o.scrollIntoView({behavior:"smooth", block:"center"}); o.classList.remove("flash"); void o.offsetWidth; o.classList.add("flash"); }
@@ -524,7 +523,7 @@ async function lessonPage(id){
     document.querySelectorAll(".verdict").forEach(x=>x.classList.toggle("on", x===b)); $("#oHint").textContent=""; };
   const prev = (fb.overall||[]).filter(o => o.reviewer === reviewer).pop();
   if (prev) showSent(prev, true);
-  if (prev || localStorage.getItem(doneKey)) unlockOverall(false);
+  if (prev) $("#finishHint").textContent = `You already sent feedback for this lesson (${prev.verdict||"sent"}). Mark the lesson as finished to send an updated one.`;
   function showSent(o, earlier){
     $("#oDone").innerHTML = `<div class="sent">✓ ${earlier?"You already sent feedback for this lesson":"Thank you! Your feedback was sent"} (${esc(o.verdict||"")}${o.rating?`, ${"★".repeat(o.rating)}`:""}).
       <span class="hint" style="color:inherit">You can send an updated version at any time.</span></div>`;
