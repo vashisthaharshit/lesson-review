@@ -4,7 +4,7 @@
 window.REVIEW_CONFIG = {
   // Paste your Google Apps Script "Web app" URL here (ends in /exec).
   // Leave it empty to try the page in demo mode (notes stay in this browser only).
-  API_URL: "https://script.google.com/macros/s/AKfycbyi8V3h3QVYzdgdxW5qyHz8RUAML3X68MjD6P9B-t13J8IU-Z-DH7fy_L2QLwyvS2o/exec",
+  API_URL: "https://script.google.com/macros/s/AKfycbwrOJF7lTC0nhAdBvALbS_Qsq7gAdHjo3fHleQ4417WDElcyeNtwlW8-z3bEGYo3dY/exec",
 
   // Google Drive videos: paste a free Google API key here (see SETUP.md, step 2).
   // With it, Drive videos play in the page and notes pin to the exact time / jump back.
