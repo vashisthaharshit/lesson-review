@@ -290,7 +290,15 @@ async function makePlayer(host, url, onEnded){
   }
   const el = document.createElement("video"); el.src=v.src; el.controls=true; el.playsInline=true; el.preload="metadata";
   el.addEventListener("ended", onEnded); host.appendChild(el);
+  const loading = document.createElement("div");
+  loading.style.cssText = "display:grid;place-items:center;color:#fff;opacity:.8;pointer-events:none;font-size:14px";
+  loading.textContent = "Loading video…"; host.appendChild(loading);
+  ["loadeddata","canplay","playing"].forEach(ev => el.addEventListener(ev, () => loading.remove()));
+  let retried = false;
   el.addEventListener("error", async () => {
+    // One automatic retry first: Drive sometimes drops the first request.
+    if (!retried && /^https?:/.test(v.src)) { retried = true; setTimeout(() => { el.src = v.src + (v.src.includes("?")?"&":"?") + "r=" + Date.now(); el.load(); }, 1500); return; }
+    loading.remove();
     // Show the reason, so a broken link or key can be fixed quickly.
     let why = "";
     if (!/^https?:\/\//.test(v.src)) why = `The video link in the Sheet is not a web address: "${v.src}". Paste the full Drive link (https://drive.google.com/file/d/…) as plain text.`;
