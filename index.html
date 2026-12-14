@@ -259,14 +259,14 @@ function thumbFor(lesson){
   if (v.kind==="drive") return `https://drive.google.com/thumbnail?id=${v.id}&sz=w640`;
   return "";
 }
-let ytReady, driveKey = "";
+let ytReady;
 function loadYT(){ return ytReady ||= new Promise(res => {
   window.onYouTubeIframeAPIReady = res;
   const s=document.createElement("script"); s.src="https://www.youtube.com/iframe_api"; document.head.appendChild(s);
 }); }
 async function makePlayer(host, url, onEnded){
   const v = parseVideo(url);
-  const key = (CFG.DRIVE_API_KEY || driveKey || "").trim();
+  const key = (CFG.DRIVE_API_KEY || "").trim();
   if (v.kind === "drive" && key) {
     // Streams the Drive file straight into a normal <video>, so timestamps and jumping work.
     v.kind = "file"; v.src = `https://www.googleapis.com/drive/v3/files/${v.id}?alt=media&key=${encodeURIComponent(key)}`;
@@ -336,8 +336,7 @@ async function listPage(){
 
 // ───────── lesson page ─────────
 async function lessonPage(id){
-  const [ls, fb] = await Promise.all([api("lessons"), api("notes", {lesson:id})]);
-  const lessons = ls.lessons; driveKey = ls.driveKey || "";
+  const [{lessons}, fb] = await Promise.all([api("lessons"), api("notes", {lesson:id})]);
   const lesson = lessons.find(l => String(l.id) === id);
   if (!lesson) { app.innerHTML = `<a class="back" href="./">← All lessons</a><div class="empty"><span class="big">🔍</span>This lesson was not found.</div>`; return; }
   document.title = lesson.title + " · Review";
