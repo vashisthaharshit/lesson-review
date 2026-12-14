@@ -110,10 +110,15 @@
 
   /* overall */
   .overall{margin-top:24px;padding:22px 24px}
+  .finish{margin-top:24px;padding:16px 20px;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
   .overall h2{margin:0 0 2px;font-size:20px}
   .overall.flash{animation:flash 1.6s ease 2}
   @keyframes flash{50%{box-shadow:0 0 0 4px var(--accent)}}
-  .stars{display:flex;gap:4px;margin:14px 0 4px}
+  .stars{display:flex;gap:4px;margin:4px 0 4px}
+  .flabel{font-weight:600;font-size:14px}
+  .req{color:var(--bad);font-weight:700} .opt{color:var(--muted);font-weight:400;font-size:13px}
+  #oHint.err{color:var(--bad);font-weight:500}
+  .verdicts{margin-top:6px!important}
   .stars button{border:0;background:none;font-size:32px;line-height:1;color:#d9d6e4;padding:0 2px;transition:transform .1s}
   .stars button.on{color:#f5b301} .stars button:hover{transform:scale(1.15)}
   .verdicts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}
@@ -143,7 +148,7 @@
     .notes{position:static;max-height:none}
     .verdicts{grid-template-columns:1fr}
     .layout>div{display:contents}
-    .player{order:1} .notes{order:2} .overall{order:3;margin-top:0}
+    .player{order:1} .notes{order:2} .overall,.finish{order:3;margin-top:0}
   }
   @media (max-width:520px){ .who>span{display:none} .brand-sub{font-size:14px} }
   @media (hover:none){ .kbd{display:none} }
@@ -285,8 +290,18 @@ async function makePlayer(host, url, onEnded){
   }
   const el = document.createElement("video"); el.src=v.src; el.controls=true; el.playsInline=true; el.preload="metadata";
   el.addEventListener("ended", onEnded); host.appendChild(el);
-  el.addEventListener("error", () => { host.insertAdjacentHTML("beforeend",
-    `<div style="display:grid;place-items:center;color:#fff;text-align:center;padding:20px;background:#000">The video could not be loaded. Please refresh the page, or tell us if it keeps happening.</div>`); });
+  el.addEventListener("error", async () => {
+    // Show the reason, so a broken link or key can be fixed quickly.
+    let why = "";
+    if (!/^https?:\/\//.test(v.src)) why = `The video link in the Sheet is not a web address: "${v.src}". Paste the full Drive link (https://drive.google.com/file/d/…) as plain text.`;
+    else if (v.src.includes("googleapis.com/drive")) {
+      try { const r = await fetch(v.src, {headers:{Range:"bytes=0-0"}}); if (!r.ok) { const j = await r.json().catch(()=>({}));
+        why = "Google Drive said: " + (j.error?.message || r.status) + (j.error?.errors?.[0]?.reason ? " (" + j.error.errors[0].reason + ")" : ""); }
+        else why = "Google Drive sent the file but the browser can't play it. Re-export it as an H.264 MP4.";
+      } catch(e) { why = "Could not reach Google Drive (" + e.message + ")."; }
+    }
+    host.insertAdjacentHTML("beforeend",
+    `<div style="display:grid;place-items:center;color:#fff;text-align:center;padding:20px;background:#000"><div>The video could not be loaded. Please refresh the page, or tell us if it keeps happening.<br><small style="opacity:.7">${esc(why)}</small></div></div>`); });
   return { time:()=>el.currentTime, duration:()=>isFinite(el.duration)?el.duration:0,
            seek:t=>{ el.currentTime=t; el.play(); }, pause:()=>el.pause(), playing:()=>!el.paused };
 }
@@ -355,18 +370,26 @@ async function lessonPage(id){
           </div>
         </div>
 
-        <section class="card overall" id="overall">
+        <section class="card finish" id="finish">
+          <div><div class="flabel">Finished watching?</div>
+            <div class="hint" style="font-size:13px">Overall feedback opens when the video ends. Keep adding notes while you watch.</div></div>
+          <button class="btn ghost" id="finishBtn">✓ I've finished watching</button>
+        </section>
+        <section class="card overall hidden" id="overall">
           <div class="eyebrow">When you have finished watching</div>
           <h2>Overall feedback</h2>
-          <div class="hint" style="font-size:14px">How did you find this lesson overall?</div>
+          <div class="hint" style="font-size:14px">Fields marked <span class="req">*</span> are required. Your timestamped notes are already saved.</div>
+          <div class="flabel" style="margin-top:14px">Your rating <span class="req">*</span></div>
           <div class="stars" id="stars">${[1,2,3,4,5].map(n=>`<button type="button" data-n="${n}" aria-label="${n} stars">★</button>`).join("")}</div>
+          <div class="flabel" style="margin-top:12px">Your decision <span class="req">*</span></div>
           <div class="verdicts" id="verdicts">
             <button type="button" class="verdict" data-v="Approved">✅ Approved<small>Ready to publish</small></button>
             <button type="button" class="verdict" data-v="Approved with small changes">✏️ Small changes<small>Fine after the notes are fixed</small></button>
             <button type="button" class="verdict" data-v="Needs changes">🔁 Needs changes<small>Please revise and resend</small></button>
           </div>
+          <div class="flabel" style="margin-bottom:6px">Comments <span class="opt">(optional)</span></div>
           <textarea class="field" id="oText" placeholder="Anything else you'd like to tell us about this lesson?" maxlength="5000"></textarea>
-          <div class="row" style="margin-top:14px"><button class="btn" id="oSend">Send feedback</button><span class="hint" id="oHint"></span></div>
+          <div class="row" style="margin-top:14px"><button class="btn" id="oSend">Send feedback</button><span class="hint" id="oHint" style="font-size:13px"></span></div>
           <div id="oDone"></div>
         </section>
       </div>
@@ -378,9 +401,16 @@ async function lessonPage(id){
     </div>`;
 
   // player
-  const player = await makePlayer($("#vhost"), lesson.video, () => {
-    const o=$("#overall"); o.scrollIntoView({behavior:"smooth", block:"center"}); o.classList.remove("flash"); void o.offsetWidth; o.classList.add("flash");
-  });
+  // Overall feedback stays hidden until the video ends or the client says they've finished.
+  const doneKey = "lr_done_" + id;
+  function unlockOverall(scroll){
+    localStorage.setItem(doneKey, "1");
+    const wasHidden = $("#overall").classList.contains("hidden");
+    $("#finish").classList.add("hidden"); $("#overall").classList.remove("hidden");
+    if (scroll && wasHidden) { const o=$("#overall"); o.scrollIntoView({behavior:"smooth", block:"center"}); o.classList.remove("flash"); void o.offsetWidth; o.classList.add("flash"); }
+  }
+  $("#finishBtn").onclick = () => unlockOverall(true);
+  const player = await makePlayer($("#vhost"), lesson.video, () => unlockOverall(true));
   if (player.manual) {
     $("#now").parentElement.innerHTML = "＋ Add a note";
     $("#track").classList.add("hidden");
@@ -392,6 +422,7 @@ async function lessonPage(id){
     $("#now").textContent = fmt(t);
     if (d) $("#prog").style.width = (t/d*100) + "%";
     if (d && !markersDrawn) renderMarkers();
+    if (d && t >= d - 2) unlockOverall(true);
     highlight(t);
   }, 250);
 
@@ -486,26 +517,34 @@ async function lessonPage(id){
   // overall feedback
   let rating = 0, verdict = "";
   const paintStars = n => document.querySelectorAll("#stars button").forEach(b => b.classList.toggle("on", +b.dataset.n <= n));
-  $("#stars").onclick = e => { const b=e.target.closest("button"); if(b){ rating=+b.dataset.n; paintStars(rating);} };
+  $("#stars").onclick = e => { const b=e.target.closest("button"); if(b){ rating=+b.dataset.n; paintStars(rating); $("#oHint").textContent=""; } };
   $("#stars").onmouseover = e => { const b=e.target.closest("button"); if(b) paintStars(+b.dataset.n); };
   $("#stars").onmouseleave = () => paintStars(rating);
   $("#verdicts").onclick = e => { const b=e.target.closest(".verdict"); if(!b) return; verdict=b.dataset.v;
-    document.querySelectorAll(".verdict").forEach(x=>x.classList.toggle("on", x===b)); };
+    document.querySelectorAll(".verdict").forEach(x=>x.classList.toggle("on", x===b)); $("#oHint").textContent=""; };
   const prev = (fb.overall||[]).filter(o => o.reviewer === reviewer).pop();
   if (prev) showSent(prev, true);
+  if (prev || localStorage.getItem(doneKey)) unlockOverall(false);
   function showSent(o, earlier){
     $("#oDone").innerHTML = `<div class="sent">✓ ${earlier?"You already sent feedback for this lesson":"Thank you! Your feedback was sent"} (${esc(o.verdict||"")}${o.rating?`, ${"★".repeat(o.rating)}`:""}).
       <span class="hint" style="color:inherit">You can send an updated version at any time.</span></div>`;
   }
   $("#oSend").onclick = async () => {
     if (!reviewer) await askName();
-    if (!rating && !verdict && !$("#oText").value.trim()) { $("#oHint").textContent = "Please pick a rating or an option, or write a comment."; return; }
+    const hint = (msg, err) => { $("#oHint").textContent = msg; $("#oHint").classList.toggle("err", !!err); };
+    const missing = [!rating && "a star rating", !verdict && "a decision (Approved / Small changes / Needs changes)"].filter(Boolean);
+    if (missing.length) return hint("Please choose " + missing.join(" and ") + " before sending.", true);
     const pending = notes.filter(n=>n._status).length;
-    if (pending) { $("#oHint").textContent = "Some notes are not saved yet. Please press Retry on them first."; return; }
+    if (pending) return hint("Some notes are not saved yet. Please press Retry on them first.", true);
     const o = { lesson:id, lessonTitle:lesson.title, reviewer, rating, verdict, comment:$("#oText").value.trim(), notesCount:notes.length };
-    $("#oSend").disabled = true; $("#oHint").textContent = "Sending…";
-    try { await api("overall", {}, o); $("#oHint").textContent = ""; showSent(o, false); toast("Feedback sent. Thank you!"); }
-    catch(err){ $("#oHint").textContent = "Could not send. Please check your connection and try again."; }
+    $("#oSend").disabled = true; hint("Sending…");
+    try {
+      await api("overall", {}, o); hint(""); showSent(o, false); toast("Feedback sent. Thank you!");
+      // Clear the form for the next submission (notes and the video position stay as they are).
+      rating = 0; verdict = ""; paintStars(0); $("#oText").value = "";
+      document.querySelectorAll(".verdict").forEach(x=>x.classList.remove("on"));
+    }
+    catch(err){ hint("Could not send. Please check your connection and try again.", true); }
     $("#oSend").disabled = false;
   };
 
