@@ -264,17 +264,23 @@ function loadYT(){ return ytReady ||= new Promise(res => {
   window.onYouTubeIframeAPIReady = res;
   const s=document.createElement("script"); s.src="https://www.youtube.com/iframe_api"; document.head.appendChild(s);
 }); }
-async function makePlayer(host, url, onEnded){
+function drivePreview(host, id){
+  // Google's own Drive player: always works for "Anyone with the link" files, but it can't
+  // report or jump to a time, so the client types the time of each note.
+  host.innerHTML = "";
+  const f = document.createElement("iframe"); f.src = `https://drive.google.com/file/d/${id}/preview`;
+  f.allow = "autoplay; fullscreen"; f.allowFullscreen = true; host.appendChild(f);
+  return { manual:true, time:()=>0, duration:()=>0, seek:t=>toast("Skip to " + fmt(t) + " in the video"), pause:()=>{}, playing:()=>false };
+}
+async function makePlayer(host, url, onEnded, onFallback){
   const v = parseVideo(url);
   const key = (CFG.DRIVE_API_KEY || "").trim();
+  const driveId = v.kind === "drive" ? v.id : null;
   if (v.kind === "drive" && key) {
     // Streams the Drive file straight into a normal <video>, so timestamps and jumping work.
     v.kind = "file"; v.src = `https://www.googleapis.com/drive/v3/files/${v.id}?alt=media&key=${encodeURIComponent(key)}`;
   } else if (v.kind === "drive") {
-    // No API key: Google's own Drive player. It can't report or jump to a time, so the client types the time.
-    const f = document.createElement("iframe"); f.src = `https://drive.google.com/file/d/${v.id}/preview`;
-    f.allow = "autoplay; fullscreen"; f.allowFullscreen = true; host.appendChild(f);
-    return { manual:true, time:()=>0, duration:()=>0, seek:t=>toast("Skip to " + fmt(t) + " in the video"), pause:()=>{}, playing:()=>false };
+    return drivePreview(host, v.id);
   }
   if (v.kind === "youtube") {
     await loadYT();
@@ -295,11 +301,32 @@ async function makePlayer(host, url, onEnded){
   loading.textContent = "Loading video…"; host.appendChild(loading);
   ["loadeddata","canplay","playing"].forEach(ev => el.addEventListener(ev, () => loading.remove()));
   let retried = false;
+  const P = { time:()=>el.currentTime, duration:()=>isFinite(el.duration)?el.duration:0,
+              seek:t=>{ el.currentTime=t; el.play(); }, pause:()=>el.pause(), playing:()=>!el.paused };
+  // If the Drive stream hasn't started after 20 s, treat it as failed.
+  let watchdog;
+  function armWatchdog(){ clearTimeout(watchdog); watchdog = setTimeout(() => { if (el.readyState < 2 && driveId) el.dispatchEvent(new Event("error")); }, 15000); }
+  armWatchdog();
+  ["loadeddata","canplay"].forEach(ev => el.addEventListener(ev, () => clearTimeout(watchdog)));
   el.addEventListener("error", async () => {
-    // One automatic retry first: Drive sometimes drops the first request.
+    if (P.manual) return;
+    // Second try: Drive's normal download address (a different Google server than the API),
+    // still in our own player so timestamps keep working.
+    if (!retried && driveId) {
+      retried = true; v.src = `https://drive.usercontent.google.com/download?id=${driveId}&export=download&confirm=t`;
+      el.src = v.src; el.load(); armWatchdog(); return;
+    }
     if (!retried && /^https?:/.test(v.src)) { retried = true; setTimeout(() => { el.src = v.src + (v.src.includes("?")?"&":"?") + "r=" + Date.now(); el.load(); }, 1500); return; }
-    loading.remove();
-    // Show the reason, so a broken link or key can be fixed quickly.
+    loading.remove(); clearTimeout(watchdog);
+    if (driveId) {
+      // Never leave the client with a broken player: switch to Google's own Drive player.
+      console.warn("Drive stream failed, switching to the Drive player", el.error);
+      el.removeAttribute("src"); el.load();
+      Object.assign(P, drivePreview(host, driveId));
+      onFallback && onFallback();
+      return;
+    }
+    // Show the reason, so a broken link can be fixed quickly.
     let why = "";
     if (!/^https?:\/\//.test(v.src)) why = `The video link in the Sheet is not a web address: "${v.src}". Paste the full Drive link (https://drive.google.com/file/d/…) as plain text.`;
     else if (v.src.includes("googleapis.com/drive")) {
@@ -310,8 +337,7 @@ async function makePlayer(host, url, onEnded){
     }
     host.insertAdjacentHTML("beforeend",
     `<div style="display:grid;place-items:center;color:#fff;text-align:center;padding:20px;background:#000"><div>The video could not be loaded. Please refresh the page, or tell us if it keeps happening.<br><small style="opacity:.7">${esc(why)}</small></div></div>`); });
-  return { time:()=>el.currentTime, duration:()=>isFinite(el.duration)?el.duration:0,
-           seek:t=>{ el.currentTime=t; el.play(); }, pause:()=>el.pause(), playing:()=>!el.paused };
+  return P;
 }
 
 // ───────── router ─────────
@@ -416,12 +442,13 @@ async function lessonPage(id){
     if (scroll && wasHidden) { const o=$("#overall"); o.scrollIntoView({behavior:"smooth", block:"center"}); o.classList.remove("flash"); void o.offsetWidth; o.classList.add("flash"); }
   }
   $("#finishBtn").onclick = () => unlockOverall(true);
-  const player = await makePlayer($("#vhost"), lesson.video, () => unlockOverall(true));
-  if (player.manual) {
-    $("#now").parentElement.innerHTML = "＋ Add a note";
+  function manualUI(){
+    if ($("#now")) $("#now").parentElement.innerHTML = "＋ Add a note";
     $("#track").classList.add("hidden");
     document.querySelector(".tools .hint").textContent = "Pause the video and type the time shown in the player.";
   }
+  const player = await makePlayer($("#vhost"), lesson.video, () => unlockOverall(true), manualUI);
+  if (player.manual) manualUI();
   setInterval(() => {
     const t = player.time(), d = player.duration();
     if (player.manual) return;
