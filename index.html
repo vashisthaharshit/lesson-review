@@ -243,11 +243,16 @@ function parseVideo(url){
   let m = url.match(/(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/);
   if (m) return {kind:"youtube", id:m[1]};
   if (/^[\w-]{11}$/.test(url)) return {kind:"youtube", id:url};
+  m = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:.*&)?id=)([\w-]{20,})/);
+  if (m) return {kind:"drive", id:m[1]};
   return {kind:"file", src:url};
 }
 function thumbFor(lesson){
   if (lesson.thumbnail) return lesson.thumbnail;
-  const v = parseVideo(lesson.video); return v.kind==="youtube" ? `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg` : "";
+  const v = parseVideo(lesson.video);
+  if (v.kind==="youtube") return `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`;
+  if (v.kind==="drive") return `https://drive.google.com/thumbnail?id=${v.id}&sz=w640`;
+  return "";
 }
 let ytReady;
 function loadYT(){ return ytReady ||= new Promise(res => {
@@ -256,6 +261,16 @@ function loadYT(){ return ytReady ||= new Promise(res => {
 }); }
 async function makePlayer(host, url, onEnded){
   const v = parseVideo(url);
+  const key = (CFG.DRIVE_API_KEY || "").trim();
+  if (v.kind === "drive" && key) {
+    // Streams the Drive file straight into a normal <video>, so timestamps and jumping work.
+    v.kind = "file"; v.src = `https://www.googleapis.com/drive/v3/files/${v.id}?alt=media&key=${encodeURIComponent(key)}`;
+  } else if (v.kind === "drive") {
+    // No API key: Google's own Drive player. It can't report or jump to a time, so the client types the time.
+    const f = document.createElement("iframe"); f.src = `https://drive.google.com/file/d/${v.id}/preview`;
+    f.allow = "autoplay; fullscreen"; f.allowFullscreen = true; host.appendChild(f);
+    return { manual:true, time:()=>0, duration:()=>0, seek:t=>toast("Skip to " + fmt(t) + " in the video"), pause:()=>{}, playing:()=>false };
+  }
   if (v.kind === "youtube") {
     await loadYT();
     const div = document.createElement("div"); host.appendChild(div);
@@ -270,6 +285,8 @@ async function makePlayer(host, url, onEnded){
   }
   const el = document.createElement("video"); el.src=v.src; el.controls=true; el.playsInline=true; el.preload="metadata";
   el.addEventListener("ended", onEnded); host.appendChild(el);
+  el.addEventListener("error", () => { host.insertAdjacentHTML("beforeend",
+    `<div style="display:grid;place-items:center;color:#fff;text-align:center;padding:20px;background:#000">The video could not be loaded. Please refresh the page, or tell us if it keeps happening.</div>`); });
   return { time:()=>el.currentTime, duration:()=>isFinite(el.duration)?el.duration:0,
            seek:t=>{ el.currentTime=t; el.play(); }, pause:()=>el.pause(), playing:()=>!el.paused };
 }
@@ -329,6 +346,7 @@ async function lessonPage(id){
             <form class="composer hidden" id="composer">
               <div class="row" style="margin-bottom:8px"><span class="hint" style="color:var(--ink);font-weight:500">Note at</span>
                 <button type="button" class="tchip" id="cTime" title="Watch this moment again">0:00</button>
+                <input id="cTimeIn" class="hidden" placeholder="e.g. 1:05" maxlength="8" style="width:90px;border:1.5px solid var(--accent);border-radius:8px;padding:2px 8px;font-weight:600">
                 <span class="hint">· Ctrl+Enter to save, Esc to cancel</span></div>
               <textarea id="cText" placeholder="What should change at this moment? e.g. “Typo in the French word”, “music too loud”…" maxlength="2000"></textarea>
               <div class="tags" id="cTags">${["Text / spelling","Audio","Visuals","Timing","Pronunciation","Other"].map(t=>`<button type="button" class="tag" data-t="${t}">${t}</button>`).join("")}</div>
@@ -363,8 +381,14 @@ async function lessonPage(id){
   const player = await makePlayer($("#vhost"), lesson.video, () => {
     const o=$("#overall"); o.scrollIntoView({behavior:"smooth", block:"center"}); o.classList.remove("flash"); void o.offsetWidth; o.classList.add("flash");
   });
+  if (player.manual) {
+    $("#now").parentElement.innerHTML = "＋ Add a note";
+    $("#track").classList.add("hidden");
+    document.querySelector(".tools .hint").textContent = "Pause the video and type the time shown in the player.";
+  }
   setInterval(() => {
     const t = player.time(), d = player.duration();
+    if (player.manual) return;
     $("#now").textContent = fmt(t);
     if (d) $("#prog").style.width = (t/d*100) + "%";
     if (d && !markersDrawn) renderMarkers();
@@ -424,7 +448,9 @@ async function lessonPage(id){
   async function openComposer(){
     if (!reviewer) await askName();
     cTime = player.time(); player.pause();
-    $("#cTime").textContent = fmt(cTime); $("#composer").classList.remove("hidden"); $("#cText").focus();
+    $("#cTime").textContent = fmt(cTime); $("#composer").classList.remove("hidden");
+    if (player.manual) { $("#cTime").classList.add("hidden"); $("#cTimeIn").classList.remove("hidden"); $("#cTimeIn").value=""; $("#cTimeIn").focus(); }
+    else $("#cText").focus();
   }
   function closeComposer(){ $("#composer").classList.add("hidden"); $("#cText").value=""; cTag=""; document.querySelectorAll("#cTags .tag").forEach(t=>t.classList.remove("on")); }
   $("#addBtn").onclick = openComposer;
@@ -437,7 +463,13 @@ async function lessonPage(id){
     if (e.key==="Escape") closeComposer();
   });
   $("#composer").onsubmit = e => {
-    e.preventDefault(); const text = $("#cText").value.trim(); if (!text) return $("#cText").focus();
+    e.preventDefault();
+    if (player.manual) {
+      const m = $("#cTimeIn").value.trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$|^(\d+)$/);
+      if (!m) { toast("Please type the time like 1:05"); return $("#cTimeIn").focus(); }
+      cTime = m[4] ? +m[4] : (+(m[1]||0))*3600 + (+m[2])*60 + (+m[3]);
+    }
+    const text = $("#cText").value.trim(); if (!text) return $("#cText").focus();
     const n = { id: uid(), lesson:id, reviewer, time: Math.round(cTime*10)/10, note:text, tag:cTag };
     mine.add(n.id); myIds.add(n.id); notes.push(n); closeComposer(); saveNote(n);
   };

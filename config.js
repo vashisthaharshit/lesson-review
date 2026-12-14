@@ -6,6 +6,11 @@ window.REVIEW_CONFIG = {
   // Leave it empty to try the page in demo mode (notes stay in this browser only).
   API_URL: "https://script.google.com/macros/s/AKfycbyi8V3h3QVYzdgdxW5qyHz8RUAML3X68MjD6P9B-t13J8IU-Z-DH7fy_L2QLwyvS2o/exec",
 
+  // Google Drive videos: paste a free Google API key here (see SETUP.md, step 2).
+  // With it, Drive videos play in the page and notes pin to the exact time / jump back.
+  // Without it, Drive videos still play, but the client types the time of each note by hand.
+  DRIVE_API_KEY: "AIzaSyBkFqxqEwrSUJFDObF5tTLyFP0MeHJjXww",
+
   // Text shown in the header.
   BRAND: "IFI",
   SUBTITLE: "Lesson Review",
@@ -20,7 +25,7 @@ window.REVIEW_CONFIG = {
       id: "demo",
       title: "Demo lesson",
       module: "Module 1 · Lesson 0",
-      video: "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+      video: "https://www.youtube.com/watch?v=aqz-KE-bpKQ",  // a Drive "Anyone with the link" URL works too
       description: "A sample video so you can try the page."
     }
   ]
