@@ -63,6 +63,23 @@
   .card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow)}
   .player{overflow:hidden}
   .vwrap{aspect-ratio:16/9;background:#000;position:relative}
+  /* our own fullscreen: the whole player (video + note button + note box) goes fullscreen */
+  .stage{position:relative;background:#000}
+  .stage .ovl{position:absolute;top:12px;right:12px;z-index:4;display:flex;gap:8px;opacity:0;transition:opacity .2s}
+  .stage:hover .ovl,.stage.fs .ovl,.stage.paused .ovl{opacity:1}
+  .ovl button{border:0;border-radius:10px;padding:8px 14px;font-weight:600;font-size:14px;background:rgba(20,18,35,.72);color:#fff;
+    backdrop-filter:blur(6px);display:inline-flex;align-items:center;gap:6px}
+  .ovl button:hover{background:rgba(20,18,35,.9)}
+  .ovl .fsNote{background:var(--accent)} .ovl .fsNote:hover{background:var(--accent);filter:brightness(1.08)}
+  .stage:not(.fs) .fsNote{display:none}
+  .stage.fs{display:flex;align-items:center;justify-content:center;width:100vw;height:100vh}
+  .stage.fs .vwrap{width:100%;height:100%;aspect-ratio:auto}
+  .stage.fs .composer{position:absolute;left:50%;bottom:72px;transform:translateX(-50%);width:min(680px,92vw);margin:0;z-index:5;
+    box-shadow:0 20px 50px rgba(0,0,0,.5);background:#fff}
+  .stage.fs .toast{position:absolute}
+  .stage.fs .fsNote .kbd{border-color:rgba(255,255,255,.6)}
+  .ghead{font-size:19px;margin:30px 0 12px;display:flex;align-items:center;gap:10px}
+  .ghead .count{font-size:12px}
   .vwrap iframe,.vwrap video,.vwrap>div{position:absolute;inset:0;width:100%;height:100%;border:0}
   .tools{padding:14px 18px 16px}
   .track{position:relative;height:30px;margin:2px 0 10px;cursor:pointer}
@@ -196,6 +213,13 @@ if (CFG.ACCENT) {
 $("#brand").textContent = CFG.BRAND || "Lessons";
 $("#brandSub").textContent = CFG.SUBTITLE || "Lesson Review";
 
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+const fsSupported = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+function toggleFullscreen(){
+  const st = $("#stage"); if (!st) return;
+  if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else (st.requestFullscreen || st.webkitRequestFullscreen).call(st);
+}
 function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("show"),2400); }
 
 // ───────── reviewer name ─────────
@@ -280,7 +304,7 @@ function drivePreview(host, id){
   host.innerHTML = "";
   const f = document.createElement("iframe"); f.src = `https://drive.google.com/file/d/${id}/preview`;
   f.allow = "autoplay; fullscreen"; f.allowFullscreen = true; host.appendChild(f);
-  return { manual:true, time:()=>0, duration:()=>0, seek:t=>toast("Skip to " + fmt(t) + " in the video"), pause:()=>{}, playing:()=>false };
+  return { manual:true, time:()=>0, duration:()=>0, seek:t=>toast("Skip to " + fmt(t) + " in the video"), pause:()=>{}, play:()=>{}, playing:()=>false };
 }
 async function makePlayer(host, url, onEnded, onFallback){
   const v = parseVideo(url);
@@ -302,15 +326,18 @@ async function makePlayer(host, url, onEnded, onFallback){
     await loadYT();
     const div = document.createElement("div"); host.appendChild(div);
     return new Promise(res => {
-      const yt = new YT.Player(div, { videoId:v.id, playerVars:{ rel:0, modestbranding:1, playsinline:1 },
+      const yt = new YT.Player(div, { videoId:v.id, playerVars:{ rel:0, modestbranding:1, playsinline:1, fs:0 },
         events:{ onReady:()=>res({
             time:()=>yt.getCurrentTime()||0, duration:()=>yt.getDuration()||0,
-            seek:t=>{ yt.seekTo(t,true); yt.playVideo(); }, pause:()=>yt.pauseVideo(),
+            seek:t=>{ yt.seekTo(t,true); yt.playVideo(); }, pause:()=>yt.pauseVideo(), play:()=>yt.playVideo(),
             playing:()=>yt.getPlayerState()===1 }),
           onStateChange:e=>{ if(e.data===0) onEnded(); } } });
     });
   }
   const el = document.createElement("video"); el.src=v.src; el.controls=true; el.playsInline=true; el.preload="metadata";
+  // Full screen is handled by the page (so the note button stays visible), not by the video itself.
+  if (fsSupported()) { el.setAttribute("controlsList", "nofullscreen"); el.disablePictureInPicture = true;
+    el.addEventListener("dblclick", e => { e.preventDefault(); toggleFullscreen(); }); }
   el.addEventListener("ended", onEnded); host.appendChild(el);
   const loading = document.createElement("div");
   loading.style.cssText = "display:grid;place-items:center;color:#fff;opacity:.8;pointer-events:none;font-size:14px";
@@ -318,7 +345,7 @@ async function makePlayer(host, url, onEnded, onFallback){
   ["loadeddata","canplay","playing"].forEach(ev => el.addEventListener(ev, () => loading.remove()));
   let retried = false;
   const P = { time:()=>el.currentTime, duration:()=>isFinite(el.duration)?el.duration:0,
-              seek:t=>{ el.currentTime=t; el.play(); }, pause:()=>el.pause(), playing:()=>!el.paused };
+              seek:t=>{ el.currentTime=t; el.play(); }, pause:()=>el.pause(), play:()=>el.play(), playing:()=>!el.paused };
   // If the Drive stream hasn't started after 20 s, treat it as failed.
   let watchdog;
   function armWatchdog(){ clearTimeout(watchdog); watchdog = setTimeout(() => { if (el.readyState < 2 && driveId) el.dispatchEvent(new Event("error")); }, 15000); }
@@ -372,7 +399,8 @@ async function listPage(){
   const latest = {}; overall.forEach(o => latest[o.lesson] = o);
   app.innerHTML = demoBanner + `
     <div class="hero"><h1>Your lessons</h1><p>Pick a lesson to watch. Add notes at any moment of the video, then leave your overall feedback at the end.</p></div>
-    <div class="grid">${lessons.map(l => {
+    ${groupLessons(lessons).map(G => `${G.name ? `<h2 class="ghead">${esc(G.name)} <span class="count">${G.items.length}</span></h2>` : ""}
+    <div class="grid">${G.items.map(l => {
       const o = latest[l.id], th = thumbFor(l);
       const r = l.review;
       const pill = r ? (r.verdict==="Approved" ? `<span class="pill done">✓ Approved</span>`
@@ -380,9 +408,16 @@ async function listPage(){
         : o ? `<span class="pill">● Updated · awaiting review</span>`
         : `<span class="pill">● Awaiting review</span>`;
       return `<a class="lcard" href="?lesson=${encodeURIComponent(l.id)}">
-        <div class="thumb" style="${th?`background-image:url('${esc(th)}')`:""}"><span class="play"></span></div>
+        <div class="thumb" style="${th?`background-image:url('${esc(th)}'),linear-gradient(135deg,var(--ink),#3b3560)`:""}"><span class="play"></span></div>
         <div class="body"><div class="eyebrow">${esc(l.module||"")}</div><h3>${esc(l.title)}</h3>${pill}</div></a>`;
-    }).join("") || `<div class="empty"><span class="big">🎬</span>No lessons yet.</div>`}</div>`;
+    }).join("")}</div>`).join("") || `<div class="empty"><span class="big">🎬</span>No lessons yet.</div>`}`;
+}
+// Lessons from one Drive folder share a heading on the list page.
+function groupLessons(lessons){
+  const groups = [];
+  lessons.forEach(l => { const g = l.group || ""; let G = groups.find(x => x.name === g);
+    if (!G) groups.push(G = {name:g, items:[]}); G.items.push(l); });
+  return groups;
 }
 
 // ───────── lesson page ─────────
@@ -401,7 +436,13 @@ async function lessonPage(id){
     <div class="layout">
       <div>
         <div class="card player">
-          <div class="vwrap" id="vhost"></div>
+          <div class="stage paused" id="stage">
+            <div class="vwrap" id="vhost"></div>
+            <div class="ovl" id="ovl">
+              <button type="button" class="fsNote" id="fsNote" title="Add a note at this moment (N)">＋ Note <span class="kbd">N</span></button>
+              <button type="button" id="fsToggle" title="Full screen (F)">⛶ <span id="fsLabel">Full screen</span></button>
+            </div>
+          </div>
           <div class="tools">
             <div class="track" id="track" title="Your notes on the timeline. Click a dot to jump there.">
               <div class="rail"></div><div class="prog" id="prog"></div></div>
@@ -525,9 +566,10 @@ async function lessonPage(id){
   renderNotes();
 
   // composer
-  let cTime = 0, cTag = "";
+  let cTime = 0, cTag = "", resumeAfter = false;
   async function openComposer(){
-    if (!reviewer) await askName();
+    if (!reviewer) { if (fsEl()) toggleFullscreen(); await askName(); }
+    resumeAfter = !!fsEl() && player.playing();
     cTime = player.time(); player.pause();
     $("#cTime").textContent = fmt(cTime); $("#composer").classList.remove("hidden");
     if (player.manual) { $("#cTime").classList.add("hidden"); $("#cTimeIn").classList.remove("hidden"); $("#cTimeIn").value=""; $("#cTimeIn").focus(); }
@@ -553,6 +595,9 @@ async function lessonPage(id){
     const text = $("#cText").value.trim(); if (!text) return $("#cText").focus();
     const n = { id: uid(), lesson:id, reviewer, time: Math.round(cTime*10)/10, note:text, tag:cTag };
     mine.add(n.id); myIds.add(n.id); notes.push(n); closeComposer(); saveNote(n);
+    // In full screen, carry on watching straight after saving.
+    if (resumeAfter && fsEl()) player.play();
+    resumeAfter = false;
   };
   async function saveNote(n){
     n._status = "saving"; renderNotes();
@@ -561,8 +606,25 @@ async function lessonPage(id){
     renderNotes();
   }
   document.addEventListener("keydown", e => {
-    if ((e.key==="n"||e.key==="N") && !e.ctrlKey && !e.metaKey && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); openComposer(); }
+    if (e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    if (e.key==="n"||e.key==="N") { e.preventDefault(); openComposer(); }
+    if ((e.key==="f"||e.key==="F") && fsSupported()) { e.preventDefault(); toggleFullscreen(); }
   });
+
+  // Full screen: the note button and the note box live inside the full-screen player.
+  const stage = $("#stage"), composerHome = $("#composer").parentElement, composerNext = $("#composer").nextSibling;
+  if (!fsSupported()) $("#fsToggle").classList.add("hidden");
+  $("#fsToggle").onclick = toggleFullscreen;
+  $("#fsNote").onclick = openComposer;
+  const onFs = () => {
+    const on = fsEl() === stage;
+    stage.classList.toggle("fs", on);
+    $("#fsLabel").textContent = on ? "Exit full screen" : "Full screen";
+    if (on) { stage.appendChild($("#composer")); stage.appendChild($("#toast")); }
+    else { composerHome.insertBefore($("#composer"), composerNext); document.body.appendChild($("#toast")); }
+  };
+  document.addEventListener("fullscreenchange", onFs); document.addEventListener("webkitfullscreenchange", onFs);
+  setInterval(() => stage.classList.toggle("paused", !player.playing()), 400);
 
   // overall feedback
   let rating = 0, verdict = "";
