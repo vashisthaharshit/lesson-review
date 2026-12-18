@@ -345,7 +345,7 @@ async function makePlayer(host, url, onEnded, onFallback){
   ["loadeddata","canplay","playing"].forEach(ev => el.addEventListener(ev, () => loading.remove()));
   let retried = false;
   const P = { time:()=>el.currentTime, duration:()=>isFinite(el.duration)?el.duration:0,
-              seek:t=>{ el.currentTime=t; el.play(); }, pause:()=>el.pause(), play:()=>el.play(), playing:()=>!el.paused };
+              seek:t=>{ el.currentTime=t; el.play()?.catch(()=>{}); }, pause:()=>el.pause(), play:()=>el.play()?.catch(()=>{}), playing:()=>!el.paused };
   // If the Drive stream hasn't started after 20 s, treat it as failed.
   let watchdog;
   function armWatchdog(){ clearTimeout(watchdog); watchdog = setTimeout(() => { if (el.readyState < 2 && driveId) el.dispatchEvent(new Event("error")); }, 15000); }
@@ -507,6 +507,9 @@ async function lessonPage(id){
   }
   const player = await makePlayer($("#vhost"), lesson.video, () => unlockOverall(true), manualUI);
   if (player.manual) manualUI();
+  // Links like ?lesson=m1l3&t=73 open the video at that moment.
+  const startAt = Number(params.get("t"));
+  if (startAt > 0 && !player.manual) setTimeout(() => { try { player.seek(startAt); } catch(e) {} }, 300);
   setInterval(() => {
     const t = player.time(), d = player.duration();
     if (player.manual) return;
